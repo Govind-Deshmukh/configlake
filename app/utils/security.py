@@ -204,10 +204,12 @@ def require_api_token():
             if not auth_header or not auth_header.startswith('Bearer '):
                 return jsonify({'error': 'API token required'}), 401
             
+            from app.utils.encryption import EncryptionManager
             token = auth_header.split(' ')[1]
-            
+            token_hash = EncryptionManager.hash_token(token)
+
             api_token = APIToken.query.filter_by(
-                token=token,
+                token=token_hash,
                 is_active=True
             ).first()
             

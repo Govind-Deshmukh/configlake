@@ -3,12 +3,15 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
 from flask_cors import CORS
 from flask_wtf.csrf import CSRFProtect
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from werkzeug.middleware.proxy_fix import ProxyFix
 from config import Config
 
 db = SQLAlchemy()
 login_manager = LoginManager()
 csrf = CSRFProtect()
+limiter = Limiter(key_func=get_remote_address, default_limits=[])
 
 def create_app():
     app = Flask(__name__)
@@ -24,6 +27,7 @@ def create_app():
     db.init_app(app)
     login_manager.init_app(app)
     csrf.init_app(app)
+    limiter.init_app(app)
     login_manager.login_view = 'auth.login'
 
     from app.models import User
@@ -52,6 +56,7 @@ def create_app():
     with app.app_context():
         db.create_all()
         _auto_migrate(app)
+        _invalidate_plaintext_tokens()
 
     @app.before_request
     def redirect_to_setup_if_needed():
@@ -107,6 +112,19 @@ def create_app():
         return response
     
     return app
+
+
+def _invalidate_plaintext_tokens():
+    """One-time migration: deactivate tokens that were stored as plaintext (pre-hashing)."""
+    from app.models import APIToken
+    import re
+    sha256_pattern = re.compile(r'^[0-9a-f]{64}$')
+    plaintext_tokens = [t for t in APIToken.query.filter_by(is_active=True).all()
+                        if not sha256_pattern.match(t.token)]
+    if plaintext_tokens:
+        for t in plaintext_tokens:
+            t.is_active = False
+        db.session.commit()
 
 
 def _auto_migrate(app):

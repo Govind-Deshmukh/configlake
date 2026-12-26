@@ -1,9 +1,10 @@
 from flask import Blueprint, request, jsonify, g, current_app
-from flask_login import login_required
-from app import db
+from flask_login import login_required, current_user
+from app import db, limiter
 from app.models import Project, Environment, Config, Secret, APIToken
 from app.utils.encryption import EncryptionManager
 from app.utils.security import require_api_token, require_project_permission, require_project_permission_with_ip
+from app.utils.audit import log as audit_log
 from datetime import datetime, timedelta
 import secrets
 
@@ -11,6 +12,7 @@ api_bp = Blueprint('api', __name__)
 
 # READ-ONLY API endpoints for applications
 @api_bp.route('/config/<int:project_id>/<environment_name>')
+@limiter.limit('120 per minute')
 @require_api_token()
 def get_config(project_id, environment_name):
     """Get all configs for a specific project and environment."""
@@ -38,6 +40,7 @@ def get_config(project_id, environment_name):
     })
 
 @api_bp.route('/secrets/<int:project_id>/<environment_name>')
+@limiter.limit('60 per minute')
 @require_api_token()
 def get_secrets(project_id, environment_name):
     """Get all decrypted secrets for a specific project and environment."""
@@ -64,6 +67,8 @@ def get_secrets(project_id, environment_name):
         except Exception:
             secret_data[secret.key] = '[DECRYPTION_ERROR]'
 
+    audit_log('secret_read', project_id=project_id,
+              token_id=g.api_token.id, environment=environment_name)
     return jsonify({
         'project_id': project_id,
         'environment': environment_name,
@@ -71,6 +76,7 @@ def get_secrets(project_id, environment_name):
     })
 
 @api_bp.route('/all/<int:project_id>/<environment_name>')
+@limiter.limit('60 per minute')
 @require_api_token()
 def get_all(project_id, environment_name):
     """Get both configs and secrets for a specific project and environment."""
@@ -126,25 +132,28 @@ def create_api_token(project_id, environment_id):
     if not environment:
         return jsonify({'error': 'Environment not found'}), 404
     
-    token = EncryptionManager.generate_api_token()
-    expires_at = datetime.utcnow() + timedelta(days=365)  # 1 year expiry
-    
+    raw_token = EncryptionManager.generate_api_token()
+    token_hash = EncryptionManager.hash_token(raw_token)
+    expires_at = datetime.utcnow() + timedelta(days=365)
+
     api_token = APIToken(
-        token=token,
+        token=token_hash,
         project_id=project_id,
         environment_id=environment_id,
         name=token_name,
         expires_at=expires_at
     )
-    
+
     db.session.add(api_token)
     db.session.commit()
-    
+
+    audit_log('token_created', project_id=project_id,
+              token_id=api_token.id, token_name=token_name, environment_id=environment_id)
     return jsonify({
-        'token': token,
+        'token': raw_token,          # shown once — never retrievable again
         'name': token_name,
         'expires_at': expires_at.isoformat(),
-        'message': 'API token created successfully'
+        'message': 'API token created successfully. Copy it now — it cannot be shown again.'
     })
 
 @api_bp.route('/manage/token/<int:project_id>/<int:environment_id>/<int:token_id>', methods=['DELETE'])
@@ -169,9 +178,10 @@ def revoke_api_token(project_id, environment_id, token_id):
     if not api_token:
         return jsonify({'error': 'API token not found'}), 404
     
+    audit_log('token_revoked', project_id=project_id, token_id=token_id)
     db.session.delete(api_token)
     db.session.commit()
-    
+
     return jsonify({'message': 'API token revoked successfully'})
 
 @api_bp.route('/manage/token/<int:project_id>/<int:environment_id>/<int:token_id>/toggle', methods=['POST'])

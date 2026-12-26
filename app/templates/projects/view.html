@@ -31,6 +31,10 @@
                 <li><a class="dropdown-item" href="{{ url_for('projects.manage_security', project_id=project.id) }}">
                     <i class="bi bi-shield-check"></i> Security Settings
                 </a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><a class="dropdown-item" href="{{ url_for('projects.edit_project', project_id=project.id) }}">
+                    <i class="bi bi-pencil"></i> Edit / Delete Project
+                </a></li>
             </ul>
         </div>
         {% endif %}
@@ -73,6 +77,12 @@
                                            class="btn btn-sm btn-outline-primary">
                                             <i class="bi bi-eye"></i> View
                                         </a>
+                                        {% if g.user_role == 'owner' %}
+                                        <a href="{{ url_for('projects.edit_environment', project_id=project.id, environment_id=environment.id) }}"
+                                           class="btn btn-sm btn-outline-secondary">
+                                            <i class="bi bi-pencil"></i> Edit / Delete
+                                        </a>
+                                        {% endif %}
                                     </td>
                                 </tr>
                                 {% endfor %}

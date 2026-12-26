@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import secrets
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
@@ -50,6 +51,11 @@ class EncryptionManager:
     def generate_api_token():
         """Generate a secure API token."""
         return secrets.token_urlsafe(32)
+
+    @staticmethod
+    def hash_token(token: str) -> str:
+        """SHA-256 hash of a raw API token for safe DB storage."""
+        return hashlib.sha256(token.encode()).hexdigest()
     
     @staticmethod
     def wrap_env_key(env_key: str, master_key: str) -> str:

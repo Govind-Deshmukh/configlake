@@ -5,6 +5,7 @@ from app.models import Project, Environment, ProjectUser, User, Config, Secret, 
 from app.utils.encryption import EncryptionManager
 from app.utils.security import require_project_permission
 from app.utils.backup import BackupManager
+from app.utils.audit import log as audit_log
 from datetime import datetime
 import io
 
@@ -64,6 +65,62 @@ def view_project(project_id):
     environments = Environment.query.filter_by(project_id=project_id).all()
     
     return render_template('projects/view.html', project=project, environments=environments)
+
+@projects_bp.route('/<int:project_id>/edit', methods=['GET', 'POST'])
+@login_required
+@require_project_permission('owner')
+def edit_project(project_id):
+    """Update a project's name and description."""
+    project = Project.query.get_or_404(project_id)
+    name = project.name
+    description = project.description or ''
+
+    if request.method == 'POST':
+        name = request.form.get('name', '').strip()
+        description = request.form.get('description', '').strip()
+
+        error = None
+        if not name:
+            error = 'Project name is required'
+        elif len(name) > Project.name.type.length:
+            error = f'Project name must be {Project.name.type.length} characters or fewer'
+        elif Project.query.filter(Project.name == name, Project.id != project_id).first():
+            error = 'Project name already exists'
+
+        if error:
+            flash(error, 'error')
+        else:
+            old_name = project.name
+            project.name = name
+            project.description = description
+            db.session.commit()
+
+            audit_log('project_updated', project_id=project_id, old_name=old_name, name=name)
+            flash('Project updated successfully', 'success')
+            return redirect(url_for('projects.view_project', project_id=project_id))
+
+    return render_template('projects/edit.html', project=project, name=name, description=description)
+
+@projects_bp.route('/<int:project_id>/delete', methods=['POST'])
+@login_required
+@require_project_permission('owner')
+def delete_project(project_id):
+    """Delete a project and everything in it."""
+    project = Project.query.get_or_404(project_id)
+    name = project.name
+
+    if request.form.get('confirm_name', '').strip() != name.strip():
+        flash('Project not deleted: the name you typed does not match', 'error')
+        return redirect(url_for('projects.edit_project', project_id=project_id))
+
+    # API tokens are not covered by the ORM cascades, so remove them explicitly.
+    APIToken.query.filter_by(project_id=project_id).delete()
+    db.session.delete(project)
+    db.session.commit()
+
+    audit_log('project_deleted', project_id=project_id, name=name)
+    flash(f'Project "{name}" deleted', 'success')
+    return redirect(url_for('projects.list_projects'))
 
 @projects_bp.route('/<int:project_id>/environment/create', methods=['GET', 'POST'])
 @login_required
@@ -149,6 +206,74 @@ def view_environment(project_id, environment_id):
                          secrets=secrets,
                          api_tokens=api_tokens,
                          environment_ips=environment_ips)
+
+@projects_bp.route('/<int:project_id>/environment/<int:environment_id>/edit', methods=['GET', 'POST'])
+@login_required
+@require_project_permission('owner')
+def edit_environment(project_id, environment_id):
+    """Rename an environment."""
+    environment = Environment.query.filter_by(
+        id=environment_id,
+        project_id=project_id
+    ).first_or_404()
+    name = environment.name
+
+    if request.method == 'POST':
+        name = request.form.get('name', '').strip()
+
+        error = None
+        if not name:
+            error = 'Environment name is required'
+        elif len(name) > Environment.name.type.length:
+            error = f'Environment name must be {Environment.name.type.length} characters or fewer'
+        elif Environment.query.filter(
+            Environment.name == name,
+            Environment.project_id == project_id,
+            Environment.id != environment_id
+        ).first():
+            error = 'Environment already exists in this project'
+
+        if error:
+            flash(error, 'error')
+        else:
+            old_name = environment.name
+            environment.name = name
+            db.session.commit()
+
+            audit_log('environment_updated', project_id=project_id,
+                      environment_id=environment_id, old_name=old_name, name=name)
+            flash('Environment updated successfully', 'success')
+            return redirect(url_for('projects.view_environment',
+                                    project_id=project_id, environment_id=environment_id))
+
+    return render_template('projects/edit_environment.html',
+                         project=environment.project, environment=environment, name=name)
+
+@projects_bp.route('/<int:project_id>/environment/<int:environment_id>/delete', methods=['POST'])
+@login_required
+@require_project_permission('owner')
+def delete_environment(project_id, environment_id):
+    """Delete an environment with its configs, secrets, allowed IPs and API tokens."""
+    environment = Environment.query.filter_by(
+        id=environment_id,
+        project_id=project_id
+    ).first_or_404()
+    name = environment.name
+
+    if request.form.get('confirm_name', '').strip() != name.strip():
+        flash('Environment not deleted: the name you typed does not match', 'error')
+        return redirect(url_for('projects.edit_environment',
+                                project_id=project_id, environment_id=environment_id))
+
+    # API tokens are not covered by the ORM cascades, so remove them explicitly.
+    APIToken.query.filter_by(environment_id=environment_id).delete()
+    db.session.delete(environment)
+    db.session.commit()
+
+    audit_log('environment_deleted', project_id=project_id,
+              environment_id=environment_id, name=name)
+    flash(f'Environment "{name}" deleted', 'success')
+    return redirect(url_for('projects.view_project', project_id=project_id))
 
 @projects_bp.route('/<int:project_id>/users')
 @login_required
