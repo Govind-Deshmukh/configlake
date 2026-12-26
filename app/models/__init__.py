@@ -6,14 +6,16 @@ from .config import Config
 from .secret import Secret
 from .allowed_ip import AllowedIP
 from .api_token import APIToken
+from .audit_log import AuditLog
 
 __all__ = [
     'User',
-    'Project', 
+    'Project',
     'Environment',
     'ProjectUser',
     'Config',
     'Secret',
     'AllowedIP',
-    'APIToken'
+    'APIToken',
+    'AuditLog',
 ]

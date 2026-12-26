@@ -2,12 +2,14 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from flask_login import login_user, logout_user, login_required, current_user
-from app import db
+from app import db, limiter
 from app.models import User
+from app.utils.audit import log as audit_log
 
 auth_bp = Blueprint('auth', __name__)
 
 @auth_bp.route('/login', methods=['GET', 'POST'])
+@limiter.limit('10 per minute; 30 per hour')
 def login():
     if current_user.is_authenticated:
         return redirect(url_for('main.dashboard'))
@@ -27,6 +29,7 @@ def login():
                 flash('Your account is pending admin approval. Please check back later.', 'warning')
                 return render_template('auth/login.html')
             login_user(user)
+            audit_log('login_success', actor_id=user.id, username=username)
             next_page = request.args.get('next')
             if next_page:
                 parsed = urlparse(next_page)
@@ -34,6 +37,7 @@ def login():
                     next_page = None
             return redirect(next_page or url_for('main.dashboard'))
         else:
+            audit_log('login_failure', username=username)
             flash('Invalid username or password', 'error')
     
     return render_template('auth/login.html')

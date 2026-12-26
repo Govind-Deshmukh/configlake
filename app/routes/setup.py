@@ -221,9 +221,15 @@ def restart():
     import threading
 
     def _do():
-        import time
-        time.sleep(1.0)   # let the HTTP response reach the browser first
-        os._exit(42)      # hard-exit with restart code; supervisor relaunches
+        import time, signal
+        time.sleep(1.0)
+        try:
+            # Gunicorn writes its master PID here (set in startup.sh --pid flag)
+            with open('/tmp/gunicorn.pid') as f:
+                os.kill(int(f.read().strip()), signal.SIGTERM)
+        except Exception:
+            # Dev mode: app.py supervisor loop catches exit code 42 and relaunches
+            os._exit(42)
 
     threading.Thread(target=_do, daemon=False).start()
     return jsonify({'ok': True})
